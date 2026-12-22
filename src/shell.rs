@@ -150,6 +150,43 @@ impl Shell {
         format!("{}#{}@{head}", pr.slug(), pr.number)
     }
 
+    /// The key of the tour to use for this commit. A tour opened from a link
+    /// has no commit in its key; if it turned out to be this one, use it:
+    /// two tours of one commit would overwrite each other's saved review.
+    fn key_for(&self, pr: &PrRef, head: &str, cx: &App) -> String {
+        let linked = format!("{}#{}", pr.slug(), pr.number);
+        match self.tours.get(&linked) {
+            Some(tour) if tour.read(cx).head() == Some(head) => linked,
+            _ => Self::tour_key(pr, head),
+        }
+    }
+
+    /// Settle the unposted comments of earlier commits. An open tour of such a
+    /// commit has to let go of them, or they could be posted twice.
+    fn settle_earlier(&mut self, key: &str, discard: bool, cx: &mut Context<Self>) {
+        let Some(target) = self.tours.get(key).cloned() else { return };
+        let head = target.read(cx).head().map(str::to_string);
+        let others: Vec<_> = self
+            .tours
+            .iter()
+            .filter(|(k, t)| {
+                k.as_str() != key
+                    && Self::card_key(k) == Self::card_key(key)
+                    && t.read(cx).head().map(str::to_string) != head
+            })
+            .map(|(_, t)| t.clone())
+            .collect();
+        if others.iter().any(|t| t.read(cx).is_posting()) {
+            target.update(cx, |t, cx| t.note_earlier("These comments are being posted right now. Try again in a moment.", cx));
+            return;
+        }
+        if target.update(cx, |t, cx| t.take_earlier(discard, cx)) {
+            for other in others {
+                other.update(cx, |t, cx| t.release_review(cx));
+            }
+        }
+    }
+
     /// The board's key for a tour (`owner/repo#n`).
     fn card_key(tour_key: &str) -> &str {
         tour_key.split('@').next().unwrap_or(tour_key)
@@ -209,6 +246,7 @@ impl Shell {
         // Opening a PR that is still waiting in the queue starts it now.
         self.queue.retain(|(k, _)| *k != key);
         let tour = self.ensure_tour(&key, args, window, cx);
+        tour.update(cx, |tour, cx| tour.refresh_earlier(cx));
         self.current = Some(key);
         window.focus(&tour.focus_handle(cx));
         window.set_window_title(&title);
@@ -224,10 +262,10 @@ impl Shell {
     ) {
         match event {
             BoardEvent::Open { pr, head } => {
-                self.show_tour(Self::tour_key(pr, head), self.tour_args(pr), window, cx);
+                self.show_tour(self.key_for(pr, head, cx), self.tour_args(pr), window, cx);
             }
             BoardEvent::Prepare { pr, head } => {
-                self.prepare(Self::tour_key(pr, head), self.tour_args(pr), window, cx);
+                self.prepare(self.key_for(pr, head, cx), self.tour_args(pr), window, cx);
             }
             // Tours already open for this PR describe the old code: say so.
             BoardEvent::Pushed { pr, head } => {
@@ -252,8 +290,9 @@ impl Shell {
             TourEvent::OpenPr { pr, head } => {
                 let card = format!("{}#{}", pr.slug(), pr.number);
                 self.board.update(cx, |board, cx| board.mark_started(&card, cx));
-                self.show_tour(Self::tour_key(pr, head), self.tour_args(pr), window, cx);
+                self.show_tour(self.key_for(pr, head, cx), self.tour_args(pr), window, cx);
             }
+            TourEvent::Earlier { discard } => self.settle_earlier(key, *discard, cx),
             // A posted review changes the PR's state on GitHub: have the
             // board pick it up now rather than at the next poll.
             TourEvent::ReviewPosted => {
@@ -521,5 +560,76 @@ mod tests {
         cx.simulate_click(button, gpui::Modifiers::default());
         cx.run_until_parked();
         shell.read_with(cx, |s, _| assert_eq!(s.current.as_deref(), Some("acme/api#1@bbb")));
+    }
+
+    #[gpui::test]
+    fn comments_move_out_of_the_old_tour_when_taken_into_the_new_one(cx: &mut TestAppContext) {
+        let root = std::env::temp_dir().join(format!("pr-tour-shell-carry-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (shell, cx) = open(cx);
+        let pr = PrRef::parse("acme/api#7").unwrap();
+        let mut show = |head: &str, cx: &mut VisualTestContext| {
+            let (pr, head, root) = (pr.clone(), head.to_string(), root.clone());
+            let tour = shell.update_in(cx, |s, window, cx| {
+                let key = Shell::tour_key(&pr, &head);
+                let fresh = !s.tours.contains_key(&key);
+                s.show_tour(key.clone(), s.tour_args(&pr), window, cx);
+                let tour = s.tours[&key].clone();
+                if fresh {
+                    tour.update(cx, |t, cx| t.load_for_test(root, &head, cx));
+                }
+                tour
+            });
+            cx.run_until_parked();
+            tour
+        };
+        let click = |selector: &'static str, cx: &mut VisualTestContext| {
+            let at = cx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is not on screen")).center();
+            cx.simulate_click(at, Default::default());
+            cx.run_until_parked();
+        };
+        let old = show("aaa", cx);
+        let new = show("bbb", cx);
+        assert!(cx.debug_bounds("earlier-move").is_none());
+
+        // Written in the old tour after the new one was built.
+        old.update(cx, |t, cx| t.comment_for_test("Why?", cx));
+        cx.run_until_parked();
+        show("bbb", cx);
+
+        // Not while the old review is on its way to GitHub.
+        old.update(cx, |t, _| t.set_posting_for_test(true));
+        click("earlier-move", cx);
+        new.read_with(cx, |t, _| assert!(t.comments_for_test().is_empty()));
+        old.update(cx, |t, _| t.set_posting_for_test(false));
+
+        click("earlier-move", cx);
+        new.read_with(cx, |t, _| assert_eq!(t.comments_for_test(), ["Why?"]));
+        old.read_with(cx, |t, _| assert!(t.comments_for_test().is_empty(), "cannot be posted twice"));
+        new.read_with(cx, |t, _| assert_eq!(t.earlier_for_test(), 0));
+
+        // Discarding takes two clicks.
+        old.update(cx, |t, cx| t.comment_for_test("Never mind", cx));
+        cx.run_until_parked();
+        show("bbb", cx);
+        click("earlier-discard", cx);
+        old.read_with(cx, |t, _| assert_eq!(t.comments_for_test().len(), 1));
+        click("earlier-discard", cx);
+        old.read_with(cx, |t, _| assert!(t.comments_for_test().is_empty()));
+        new.read_with(cx, |t, _| assert_eq!(t.comments_for_test(), ["Why?"]));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_tour_opened_from_a_link_is_reused_by_the_board(cx: &mut TestAppContext) {
+        let root = std::env::temp_dir().join(format!("pr-tour-shell-link-{}", std::process::id()));
+        let (shell, cx) = open(cx);
+        let pr = PrRef::parse("acme/api#7").unwrap();
+        shell.update_in(cx, |s, window, cx| {
+            s.show_tour("acme/api#7".into(), s.tour_args(&pr), window, cx);
+            s.tours["acme/api#7"].clone().update(cx, |t, cx| t.load_for_test(root, "aaa", cx));
+            assert_eq!(s.key_for(&pr, "aaa", cx), "acme/api#7");
+            assert_eq!(s.key_for(&pr, "bbb", cx), "acme/api#7@bbb");
+        });
     }
 }

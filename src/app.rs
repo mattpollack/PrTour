@@ -206,6 +206,9 @@ pub struct TourApp {
     save_error: Option<String>,
     /// Unfinished reviews of earlier commits of this PR.
     earlier: Vec<Pending>,
+    /// Discarding them was clicked once and waits for the second click.
+    discard_armed: bool,
+    earlier_note: Option<String>,
 
     input: Entity<TextInput>,
     focus: FocusHandle,
@@ -323,6 +326,9 @@ fn card(accent: Rgba) -> Div {
 
 /// Things the review board wants to hear about from a tour window.
 pub enum TourEvent {
+    /// Move the unposted comments of earlier commits into this review, or
+    /// discard them. The shell does it: a tour that still holds them may be open.
+    Earlier { discard: bool },
     /// Leave the tour and show the board.
     Back,
     ReviewPosted,
@@ -411,6 +417,8 @@ impl TourApp {
             saved: None,
             save_error: None,
             earlier: Vec::new(),
+            discard_armed: false,
+            earlier_note: None,
             input,
             focus,
             scroll: ScrollHandle::new(),
@@ -671,8 +679,160 @@ impl TourApp {
         }
     }
 
+    /// The commit this tour is about, once known.
+    pub(crate) fn head(&self) -> Option<&str> {
+        self.pr.as_ref().map(|pr| pr.head_ref_oid.as_str())
+    }
+
+    pub(crate) fn is_posting(&self) -> bool {
+        matches!(self.submit, Submit::Posting)
+    }
+
+    /// Read the earlier reviews again: an older tour may have been worked on.
+    pub(crate) fn refresh_earlier(&mut self, cx: &mut Context<Self>) {
+        let (Some(root), Some(head)) = (&self.save_root, self.head()) else { return };
+        let found = pending::earlier(root, &self.pr_ref, head);
+        if found != self.earlier {
+            self.earlier = found;
+            self.discard_armed = false;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn note_earlier(&mut self, note: &str, cx: &mut Context<Self>) {
+        self.earlier_note = Some(note.to_string());
+        cx.notify();
+    }
+
+    /// Move the comments of earlier commits into this review, or discard them.
+    /// True if they are now gone from the earlier reviews on disk.
+    pub(crate) fn take_earlier(&mut self, discard: bool, cx: &mut Context<Self>) -> bool {
+        self.discard_armed = false;
+        self.earlier_note = None;
+        let (Some(root), Some(head), Some(_)) = (self.save_root.clone(), self.head(), &self.saved) else {
+            return false;
+        };
+        let found = pending::earlier(&root, &self.pr_ref, head);
+        if !discard {
+            let before = (self.drafts.clone(), self.summary.clone());
+            for review in &found {
+                self.adopt(review);
+            }
+            self.review_changed();
+            self.save_pending(cx);
+            // Only let go of the old copy once the new one is safe.
+            if self.save_error.is_some() {
+                (self.drafts, self.summary) = before;
+                cx.notify();
+                return false;
+            }
+        }
+        let mut done = true;
+        for review in found {
+            // Its question threads and dismissals stay with that version.
+            let rest = Pending { comments: Vec::new(), summary: String::new(), verdict: String::new(), ..review };
+            if let Err(err) = pending::save(&root, &self.pr_ref, &rest) {
+                self.earlier_note = Some(format!("The earlier review could not be updated on disk: {err}"));
+                done = false;
+            }
+        }
+        self.refresh_earlier(cx);
+        cx.notify();
+        done
+    }
+
+    /// This tour's comments were moved to another tour or discarded there.
+    pub(crate) fn release_review(&mut self, cx: &mut Context<Self>) {
+        let (drafts, summary) = (std::mem::take(&mut self.drafts), std::mem::take(&mut self.summary));
+        self.clear_posted(&drafts, &summary);
+        if let Some(c) = &mut self.composer {
+            if matches!(c.edit, Some(EditTarget::Draft(_))) {
+                c.edit = None;
+            }
+        }
+        self.verdict = Verdict::Comment;
+        self.review_changed();
+        cx.notify();
+    }
+
+    /// Add another commit's comments to this review. The verdict is not taken
+    /// over: it was a judgement on other code.
+    fn adopt(&mut self, review: &Pending) {
+        let commit: String = review.head.chars().take(7).collect();
+        for comment in &review.comments {
+            let (anchor, body) = match &comment.place {
+                Place::Line { path, old, line, text } => {
+                    let side = if *old { Side::Old } else { Side::New };
+                    match self.same_line(path, side, *line, text) {
+                        Some(line) => (Anchor::Line { path: path.clone(), side, line }, comment.body.clone()),
+                        None => (Anchor::Overview, format!("`{path}:{line}` (as of {commit}): {}", comment.body)),
+                    }
+                }
+                place => (self.find_place(place).0, comment.body.clone()),
+            };
+            self.drafts.push(Draft { anchor, body, suggestion: None });
+        }
+        if !review.summary.is_empty() {
+            if !self.summary.is_empty() {
+                self.summary.push_str("\n\n");
+            }
+            self.summary.push_str(&review.summary);
+        }
+    }
+
+    /// Where a line of another commit is in this diff, if that is beyond doubt:
+    /// the same text in the same place, or found exactly once in the file. A
+    /// line without words (`}`) could be any, so it never counts.
+    fn same_line(&self, path: &str, side: Side, line: u32, text: &str) -> Option<u32> {
+        if !text.chars().any(char::is_alphanumeric) {
+            return None;
+        }
+        if self.line_text(path, side, line) == Some(text) {
+            return Some(line);
+        }
+        let mut found = self
+            .diff
+            .file(path)?
+            .hunks
+            .iter()
+            .flat_map(|&i| &self.diff.hunks[i].lines)
+            .filter(|l| l.text == text && l.anchor().0 == side)
+            .map(|l| l.anchor().1);
+        let only = found.next()?;
+        found.next().is_none().then_some(only)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn load_for_test(&mut self, root: PathBuf, head: &str, cx: &mut Context<Self>) {
+        self.save_root = Some(root);
+        self.no_ai = true;
+        self.refresh = true;
+        self.on_pr_loaded(Ok((Pr { head_ref_oid: head.into(), ..tests::pr() }, tests::DIFF.to_string())), cx);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn comment_for_test(&mut self, body: &str, cx: &mut Context<Self>) {
+        self.drafts.push(Draft { anchor: Anchor::Overview, body: body.into(), suggestion: None });
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn comments_for_test(&self) -> Vec<String> {
+        self.drafts.iter().map(|d| d.body.clone()).collect()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn earlier_for_test(&self) -> usize {
+        self.earlier.len()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_posting_for_test(&mut self, posting: bool) {
+        self.submit = if posting { Submit::Posting } else { Submit::Idle };
+    }
+
     /// Comments written for an earlier version of the PR and never posted.
-    fn render_earlier(&self) -> Option<Div> {
+    fn render_earlier(&self, cx: &mut Context<Self>) -> Option<Div> {
         if self.earlier.is_empty() {
             return None;
         }
@@ -698,7 +858,34 @@ impl TourApp {
                     .child(md::render(body));
             }
         }
-        Some(el)
+        let armed = self.discard_armed;
+        Some(
+            el.children(self.earlier_note.clone().map(|note| div().text_color(theme::red()).child(note))).child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(
+                        button("earlier-move", "Move into this review")
+                            .debug_selector(|| "earlier-move".into())
+                            .border_color(theme::orange())
+                            .text_color(theme::orange())
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(TourEvent::Earlier { discard: false }))),
+                    )
+                    .child(
+                        button("earlier-discard", if armed { "Discard for good?" } else { "Discard" })
+                            .debug_selector(|| "earlier-discard".into())
+                            .when(armed, |b| b.border_color(theme::red()).text_color(theme::red()))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if this.discard_armed {
+                                    cx.emit(TourEvent::Earlier { discard: true });
+                                } else {
+                                    this.discard_armed = true;
+                                    cx.notify();
+                                }
+                            })),
+                    ),
+            ),
+        )
     }
 
     fn start_tour(&mut self, cx: &mut Context<Self>) {
@@ -1043,7 +1230,7 @@ impl TourApp {
                 .child(div().text_color(theme::fg_dim()).child(if pending > 0 {
                     format!(
                         "A tour of the new code is being prepared. Your {pending} pending comment{} stay here: \
-                         submit them from this tour, or re-check them against the new code first.",
+                         submit them from this tour, or move them into the review on the updated one.",
                         if pending == 1 { "" } else { "s" }
                     )
                 } else {
@@ -3365,7 +3552,7 @@ impl TourApp {
                     .debug_selector(|| "save-error".into())
                     .child(div().text_color(theme::red()).child(err))
             }))
-            .children(self.render_earlier());
+            .children(self.render_earlier(cx));
 
         match &self.phase {
             Phase::Building => {
@@ -4688,5 +4875,46 @@ new file mode 100644
         });
         cx.run_until_parked();
         assert!(cx.debug_bounds("submit").is_some(), "what is left can still be submitted");
+    }
+
+    #[gpui::test]
+    fn comments_follow_their_line_to_a_new_commit(cx: &mut TestAppContext) {
+        let root = save_root("carry");
+        {
+            let (app, cx) = reopen(&root, DIFF, "aaaaaaaaa", cx);
+            app.update(cx, |app, cx| {
+                app.drafts.push(draft(line("src/a.rs", Side::New, 12), "moved"));
+                app.drafts.push(draft(line("src/a.rs", Side::New, 11), "rewritten"));
+                app.drafts.push(draft(line("src/b.rs", Side::New, 1), "same"));
+                app.summary = "Nearly".into();
+                app.verdict = Verdict::RequestChanges;
+                app.dismissed.insert("k".into());
+                cx.notify();
+            });
+            cx.run_until_parked();
+        }
+        // `let c` is a line further down, and `let b` says something else.
+        let next = DIFF
+            .replace("@@ -10,3 +10,4 @@", "@@ -10,3 +10,5 @@")
+            .replace("+let b = 3;\n", "+let b = 33;\n+let x = 0;\n");
+        let (app, cx) = reopen(&root, &next, "bbbbbbbbb", cx);
+        app.update(cx, |app, cx| assert!(app.take_earlier(false, cx)));
+        cx.run_until_parked();
+        app.read_with(cx, |app, _| {
+            assert!(app.drafts[0] == draft(line("src/a.rs", Side::New, 13), "moved"));
+            assert!(app.drafts[1] == draft(Anchor::Overview, "`src/a.rs:11` (as of aaaaaaa): rewritten"));
+            assert!(app.drafts[2] == draft(line("src/b.rs", Side::New, 1), "same"));
+            assert_eq!(app.summary, "Nearly");
+            assert_eq!(app.verdict, Verdict::Comment, "new code needs a new verdict");
+            assert!(app.earlier.is_empty());
+            // A line that is only punctuation, or that occurs twice, is not matched.
+            assert_eq!(app.same_line("src/a.rs", Side::New, 14, "}"), None);
+        });
+        let pr = PrRef::parse("acme/api#7").unwrap();
+        let old = pending::load(&root, &pr, "aaaaaaaaa").unwrap().unwrap();
+        assert!(old.comments.is_empty() && old.summary.is_empty());
+        assert_eq!(old.dismissed, ["k"], "the rest of the old review is kept");
+        assert_eq!(pending::load(&root, &pr, "bbbbbbbbb").unwrap().unwrap().comments.len(), 3);
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

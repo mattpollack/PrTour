@@ -119,7 +119,10 @@ code on its next refresh, without being asked (also for pushes made while the
 app was closed). PRs you have approved, and merged or closed ones, are left
 alone. If you have the old tour open, you are not moved off it: a banner says
 it is for the previous version and links to the updated tour. Pending comments
-stay on the old tour, to submit as they are or re-check against the new code.
+stay on the old tour until you submit them there or, from the new tour's
+overview, move them into the new review or discard them. A moved comment follows
+its line; if that line is gone or cannot be told apart from others, the comment
+goes to the overview with the location it had. The verdict is not carried over.
 
 **Notifications.** While the app is open, a macOS notification fires
 whenever a PR in your queue changes state: a new review request, a new draft,
@@ -374,5 +377,4 @@ release, which stays private until someone publishes it.
 - Highlighting parses each hunk on its own, so a hunk that starts inside a
   multi-line string or comment can be coloured wrongly until the next token.
 - Text still being typed in an editor is not saved until you press `enter`.
-- Pending comments are not carried over to the regenerated tour after a push.
-  The new tour's overview lists them, to copy by hand.
+- Question threads stay with the version of the PR they were asked about.
