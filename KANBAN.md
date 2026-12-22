@@ -6,9 +6,7 @@ keeps it up to date; people can edit it too.
 
 Format:
   ## Column name
-  - [ ] **T-001** Card title
-    Indented lines under a card are its detail (notes, worker, branch).
-
+  
 Card ids are T-001, T-002, ... and never reused. Move a card by moving its
 lines to another column. Check the box (- [x]) when the card is finished and
 move it to Done.
@@ -51,13 +49,7 @@ the block is lifted.
 - [ ] **T-006** Add CI, CLAUDE.md and license metadata to pr-tour
     CI builds and tests on macOS. Cargo.toml should state the license in LICENSE (GPL v3).
     CI is in scope: pr-tour is meant as a standalone tool for others (confirmed 2026-12-22).
-    Written: CLAUDE.md and .github/workflows/ci.yml. Left: license field in Cargo.toml (after T-001's run ends),
-    and a first CI run on GitHub, which needs a push.
-- [ ] **T-002** Close write and exec gaps in pr-tour's read-only gate
-    src/gate.rs appears (from reading, not yet tested) to allow: gh api with -ftitle=x, rg --pre <cmd>, git grep -O<cmd>, git diff "--output=x".
-    Done when each is denied and covered by a test, and ordinary read commands still pass.
-    New gate and tests written and passing in a scratch crate ($TMPDIR/prtour-gate/new-gate.rs).
-    Left: copy it to src/gate.rs once T-001's run ends, run the full suite, commit, then push (approved as cards finish).
+    Written: CLAUDE.md and .github/workflows/ci.yml. Left: a first green CI run on GitHub. License field added to Cargo.toml.
 - [ ] **T-003** Save pending PR comments and question threads to disk
     Closing the window currently discards them.
     Design: a new module saves one file per PR (not per commit, so T-004 can reuse it) under ~/.local/state/pr-tour/reviews/.
@@ -75,3 +67,7 @@ the block is lifted.
 
 - [x] **T-005** Fix the pr-tour README for a standalone repo
     Added install steps and license, removed quick-setup.sh and the stale limit, corrected what pr-tour writes to GitHub, completed the file table.
+- [x] **T-001** Get a clean pr-tour build and test run
+    Release build and all 86 tests passed on the imported code. Build, Test and Run buttons proposed.
+- [x] **T-002** Close write and exec gaps in pr-tour's read-only gate
+    The old gate allowed 30 of 33 unsafe command forms in the new test; all 33 are now denied and 16 ordinary reads still pass.
