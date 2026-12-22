@@ -31,6 +31,8 @@ the block is lifted.
     The release binary is 21 MB and links only system libraries, so it can be shipped as a single file. Signing and notarising are still open.
 - [ ] **T-004** Carry pending comments over to the new tour after a push
     Builds on T-003. Comments whose line is gone must stay visible, not vanish.
+    Since T-003 the new tour's overview lists earlier unposted comments read-only. Add buttons there to move them into this review or discard them.
+    Match by the saved line text. The old tour may still be open: moving must take the comments out of it, so they cannot be posted twice.
 - [ ] **T-007** Page GitHub fetches for busy review queues and PRs
     Today: at most 50 PRs per board query and 100 review threads per PR.
     From reading the queries: comments, reviews and threads take the first 100, and each thread its first 50 comments, so on a long PR
@@ -45,20 +47,6 @@ the block is lifted.
 
 ## In Progress
 
-- [ ] **T-006** Add CI, CLAUDE.md and license metadata to pr-tour
-    CI builds and tests on macOS. Cargo.toml should state the license in LICENSE (GPL v3).
-    CI is in scope: pr-tour is meant as a standalone tool for others (confirmed 2026-12-22).
-    Written: CLAUDE.md and .github/workflows/ci.yml. Left: a first green CI run on GitHub. License field added to Cargo.toml.
-- [ ] **T-003** Save pending PR comments and question threads to disk
-    Closing the window currently discards them.
-    Design: a new module saves one file per PR (not per commit, so T-004 can reuse it) under ~/.local/state/pr-tour/reviews/.
-    Saved: pending comments, summary, verdict, dismissed suggestions, question threads with their session and working directory, head commit.
-    Each line comment also keeps its line's text; a comment on a stop keeps the stop's title, since stop numbers change on rebuild.
-    Write after every change via a temporary file and rename. A question cut off mid-answer comes back marked unanswered.
-    If the PR has moved on, keep and show the saved comments; never drop them or post them on a wrong line.
-    Fix with it: submit_review clears all pending comments on success, including any added while it was posting.
-    Module written and passing 3 tests in a scratch crate ($TMPDIR/prtour-pending/src/pending.rs).
-    Left: add it as src/pending.rs after T-002 lands, then connect it to src/app.rs with UI tests.
 
 ## Review
 
@@ -70,3 +58,7 @@ the block is lifted.
     Release build and all 86 tests passed on the imported code. Build, Test and Run buttons proposed.
 - [x] **T-002** Close write and exec gaps in pr-tour's read-only gate
     The old gate allowed 30 of 33 unsafe command forms in the new test; all 33 are now denied and 16 ordinary reads still pass.
+- [x] **T-006** Add CI, CLAUDE.md and license metadata to pr-tour
+    First CI run on GitHub was green (6 minutes).
+- [x] **T-003** Save pending PR comments and question threads to disk
+    One file per PR and commit in src/pending.rs, restored on reopening. Also fixed: comments written while a review was posting were erased.
