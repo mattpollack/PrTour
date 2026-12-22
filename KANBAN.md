@@ -25,9 +25,6 @@ the block is lifted.
 - [ ] **T-002** Close write and exec gaps in pr-tour's read-only gate
     src/gate.rs appears (from reading, not yet tested) to allow: gh api with -ftitle=x, rg --pre <cmd>, git grep -O<cmd>, git diff "--output=x".
     Done when each is denied and covered by a test, and ordinary read commands still pass.
-- [ ] **T-006** Add CI, CLAUDE.md and license metadata to pr-tour
-    CI builds and tests on macOS. Cargo.toml should state the license in LICENSE (GPL v3).
-    CI is in scope: pr-tour is meant as a standalone tool for others (confirmed 2026-12-22).
 - [ ] **T-011** Make pr-tour easy to install
     Today the only route is building from source with Rust. Versioned releases with a ready-built Mac app or binary, possibly Homebrew.
     Clear message when gh or claude is missing or signed out. Publishing a release needs the person's go-ahead.
@@ -48,6 +45,11 @@ the block is lifted.
 - [ ] **T-001** Get a clean pr-tour build and test run
     Run cargo build --release and cargo test (toolchain is in ~/.cargo/bin, not on PATH). Record failures as cards.
     Then propose Build, Test and Run buttons.
+- [ ] **T-006** Add CI, CLAUDE.md and license metadata to pr-tour
+    CI builds and tests on macOS. Cargo.toml should state the license in LICENSE (GPL v3).
+    CI is in scope: pr-tour is meant as a standalone tool for others (confirmed 2026-12-22).
+    Written: CLAUDE.md and .github/workflows/ci.yml. Left: license field in Cargo.toml (after T-001's run ends),
+    and a first CI run on GitHub, which needs a push.
 
 ## Review
 
