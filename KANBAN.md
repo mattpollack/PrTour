@@ -6,7 +6,9 @@ keeps it up to date; people can edit it too.
 
 Format:
   ## Column name
-  
+  - [ ] **T-001** Card title
+    Indented lines under a card are its detail (notes, worker, branch).
+
 Card ids are T-001, T-002, ... and never reused. Move a card by moving its
 lines to another column. Check the box (- [x]) when the card is finished and
 move it to Done.
@@ -43,9 +45,6 @@ the block is lifted.
 
 ## In Progress
 
-- [ ] **T-001** Get a clean pr-tour build and test run
-    Run cargo build --release and cargo test (toolchain is in ~/.cargo/bin, not on PATH). Record failures as cards.
-    Then propose Build, Test and Run buttons.
 - [ ] **T-006** Add CI, CLAUDE.md and license metadata to pr-tour
     CI builds and tests on macOS. Cargo.toml should state the license in LICENSE (GPL v3).
     CI is in scope: pr-tour is meant as a standalone tool for others (confirmed 2026-12-22).
