@@ -28,10 +28,12 @@ use crate::{
     input::{InputEvent, TextInput},
     md,
     media::{self, Kind, Media},
+    pending::{self, Pending, Place},
     stack::Stack,
     stackcheck,
     theme,
     tour::{self, QuestionContext, Stop, Suggestion, Tour},
+    triage,
 };
 
 pub struct Args {
@@ -99,11 +101,14 @@ struct Thread {
     anchor: Anchor,
     turns: Vec<Turn>,
     session: Option<String>,
+    /// Where `session` runs; it can only be resumed from there.
+    cwd: Option<PathBuf>,
     busy: bool,
     activity: Option<String>,
     _task: Option<Task<()>>,
 }
 
+#[derive(Clone, PartialEq)]
 struct Draft {
     anchor: Anchor,
     body: String,
@@ -192,6 +197,15 @@ pub struct TourApp {
     submit: Submit,
     /// What the review will say overall when submitted.
     verdict: Verdict,
+
+    /// Where unfinished reviews are saved; `None` keeps them in memory (tests).
+    save_root: Option<PathBuf>,
+    /// The review as it is on disk. `None` until the saved one has been read:
+    /// nothing may be written before that.
+    saved: Option<Pending>,
+    save_error: Option<String>,
+    /// Unfinished reviews of earlier commits of this PR.
+    earlier: Vec<Pending>,
 
     input: Entity<TextInput>,
     focus: FocusHandle,
@@ -348,6 +362,8 @@ impl TourApp {
         cx.observe_global::<stackcheck::Checks>(|_, cx| cx.notify()).detach();
         let input = cx.new(TextInput::new);
         cx.subscribe_in(&input, window, Self::on_input).detach();
+        // Every change to the review ends in a notify, so none can be missed.
+        cx.observe_self(|this, cx| this.save_pending(cx)).detach();
         // Not focused here: a tour can be built in the background while the
         // board is on screen. Whoever shows it gives it focus.
         let focus = cx.focus_handle();
@@ -391,6 +407,10 @@ impl TourApp {
             composer: None,
             submit: Submit::Idle,
             verdict: Verdict::Comment,
+            save_root: (!cfg!(test)).then(triage::state_dir),
+            saved: None,
+            save_error: None,
+            earlier: Vec::new(),
             input,
             focus,
             scroll: ScrollHandle::new(),
@@ -484,7 +504,201 @@ impl TourApp {
         } else {
             self.start_tour(cx);
         }
+        self.restore_pending();
         cx.notify();
+    }
+
+    // ── Keeping the review on disk ──────────────────────────────────────────
+
+    /// The review in progress, as it is saved.
+    fn pending(&self) -> Pending {
+        let place = |anchor: &Anchor| match anchor {
+            Anchor::Overview => Place::Overview,
+            Anchor::Stop(ix) => match self.tour.stops.get(*ix) {
+                Some(stop) => Place::Stop { title: stop.title.clone() },
+                None => Place::Overview,
+            },
+            Anchor::Line { path, side, line } => Place::Line {
+                path: path.clone(),
+                old: *side == Side::Old,
+                line: *line,
+                text: self.line_text(path, *side, *line).unwrap_or_default().to_string(),
+            },
+        };
+        let mut dismissed: Vec<String> = self.dismissed.iter().cloned().collect();
+        dismissed.sort();
+        // Once a review is posted its verdict is history, not a choice to keep.
+        let undecided = self.verdict == Verdict::Comment || matches!(self.submit, Submit::Posted(_));
+        Pending {
+            head: self.pr.as_ref().map(|pr| pr.head_ref_oid.clone()).unwrap_or_default(),
+            comments: self
+                .drafts
+                .iter()
+                .map(|d| pending::Comment {
+                    place: place(&d.anchor),
+                    body: d.body.clone(),
+                    suggestion: d.suggestion.clone(),
+                })
+                .collect(),
+            summary: self.summary.clone(),
+            verdict: if undecided { String::new() } else { self.verdict.github().into() },
+            dismissed,
+            threads: self
+                .threads
+                .iter()
+                .map(|t| pending::Thread {
+                    place: place(&t.anchor),
+                    turns: t
+                        .turns
+                        .iter()
+                        .enumerate()
+                        .map(|(i, turn)| {
+                            // An answer is saved once it is complete, not on
+                            // every word that streams in.
+                            let done = !(t.busy && i + 1 == t.turns.len());
+                            pending::Turn {
+                                question: turn.question.clone(),
+                                answer: if done { turn.answer.clone() } else { String::new() },
+                                done,
+                            }
+                        })
+                        .collect(),
+                    session: t.session.clone(),
+                    cwd: t.cwd.clone(),
+                })
+                .collect(),
+        }
+    }
+
+    fn save_pending(&mut self, cx: &mut Context<Self>) {
+        let (Some(root), Some(saved)) = (&self.save_root, &self.saved) else { return };
+        let now = self.pending();
+        if now == *saved {
+            return;
+        }
+        let error = match pending::save(root, &self.pr_ref, &now) {
+            Ok(()) => {
+                self.saved = Some(now);
+                None
+            }
+            Err(err) => Some(format!("Your pending review could not be saved to disk: {err}")),
+        };
+        if self.save_error != error {
+            self.save_error = error;
+            cx.notify();
+        }
+    }
+
+    /// Bring back the review saved for this commit. Runs once the diff and the
+    /// tour's stops are known.
+    fn restore_pending(&mut self) {
+        let (Some(root), Some(pr), None) = (&self.save_root, &self.pr, &self.saved) else { return };
+        let head = pr.head_ref_oid.clone();
+        self.earlier = pending::earlier(root, &self.pr_ref, &head);
+        let found = match pending::load(root, &self.pr_ref, &head) {
+            Ok(found) => found.unwrap_or_default(),
+            Err(err) => {
+                self.save_error = Some(format!("Your saved review was not restored: {err}"));
+                if err.kind() != std::io::ErrorKind::InvalidData {
+                    return; // the file is still there: do not write over it
+                }
+                Pending::default()
+            }
+        };
+        for comment in found.comments {
+            let (anchor, lost) = self.find_place(&comment.place);
+            self.drafts.push(Draft {
+                anchor,
+                body: match lost {
+                    Some(location) => format!("`{location}`: {}", comment.body),
+                    None => comment.body,
+                },
+                suggestion: comment.suggestion,
+            });
+        }
+        self.summary = found.summary;
+        if let Some(verdict) = Verdict::ALL.into_iter().find(|v| v.github() == found.verdict) {
+            self.verdict = verdict;
+        }
+        self.dismissed.extend(found.dismissed);
+        for thread in found.threads {
+            let (anchor, _) = self.find_place(&thread.place);
+            let cwd = thread.cwd.filter(|dir| dir.is_dir());
+            self.threads.push(Thread {
+                anchor,
+                turns: thread
+                    .turns
+                    .into_iter()
+                    .map(|t| Turn {
+                        question: t.question,
+                        answer: if t.done {
+                            t.answer
+                        } else {
+                            "**Not answered:** pr-tour closed before Claude finished. Follow up to ask again.".into()
+                        },
+                    })
+                    .collect(),
+                // Without its directory the session cannot be resumed; a
+                // follow-up then starts from the tour's session.
+                session: thread.session.filter(|_| cwd.is_some()),
+                cwd,
+                busy: false,
+                activity: None,
+                _task: None,
+            });
+        }
+        self.saved = Some(self.pending());
+    }
+
+    /// Where a saved place is now. A line that is no longer the same (the PR's
+    /// base can move under one commit) goes to the overview, together with the
+    /// location it had, rather than onto whatever is there today.
+    fn find_place(&self, place: &Place) -> (Anchor, Option<String>) {
+        match place {
+            Place::Overview => (Anchor::Overview, None),
+            Place::Stop { title } => {
+                let at = self.tour.stops.iter().position(|s| s.title == *title);
+                (at.map(Anchor::Stop).unwrap_or(Anchor::Overview), None)
+            }
+            Place::Line { path, old, line, text } => {
+                let side = if *old { Side::Old } else { Side::New };
+                if self.line_text(path, side, *line) == Some(text.as_str()) {
+                    (Anchor::Line { path: path.clone(), side, line: *line }, None)
+                } else {
+                    (Anchor::Overview, Some(format!("{path}:{line}")))
+                }
+            }
+        }
+    }
+
+    /// Comments written for an earlier version of the PR and never posted.
+    fn render_earlier(&self) -> Option<Div> {
+        if self.earlier.is_empty() {
+            return None;
+        }
+        let mut el = card(theme::orange()).debug_selector(|| "earlier-review".into()).child(
+            div().text_color(theme::orange()).font_weight(FontWeight::BOLD).child(
+                "You have unposted comments on an earlier version of this PR. They are not part of this review.",
+            ),
+        );
+        for review in &self.earlier {
+            let commit: String = review.head.chars().take(7).collect();
+            let summary = (!review.summary.is_empty()).then(|| ("Summary".to_string(), &review.summary));
+            let comments = review.comments.iter().map(|c| {
+                let at = match &c.place {
+                    Place::Overview => "General comment".to_string(),
+                    Place::Stop { title } => title.clone(),
+                    Place::Line { path, line, .. } => format!("{path}:{line}"),
+                };
+                (at, &c.body)
+            });
+            for (at, body) in summary.into_iter().chain(comments) {
+                el = el
+                    .child(div().text_size(sz(11.5)).text_color(theme::muted()).child(format!("{commit} · {at}")))
+                    .child(md::render(body));
+            }
+        }
+        Some(el)
     }
 
     fn start_tour(&mut self, cx: &mut Context<Self>) {
@@ -1168,9 +1382,47 @@ impl TourApp {
                         suggestion: None,
                     }),
                 }
-                self.submit = Submit::Idle;
+                self.review_changed();
                 self.close_composer(window, cx);
             }
+        }
+    }
+
+    /// The review is no longer the one that was confirmed. While one is being
+    /// posted it stays in that state, so it cannot be posted twice.
+    fn review_changed(&mut self) {
+        if !matches!(self.submit, Submit::Posting) {
+            self.submit = Submit::Idle;
+        }
+    }
+
+    /// Take what was posted out of the review. Anything written or edited
+    /// while it was on its way was not sent, so it stays.
+    fn clear_posted(&mut self, posted: &[Draft], summary: &str) {
+        let mut sent: Vec<&Draft> = posted.iter().collect();
+        let mut keep = Vec::new();
+        for (ix, draft) in self.drafts.iter().enumerate() {
+            match sent.iter().position(|s| *s == draft) {
+                Some(at) => {
+                    sent.remove(at);
+                }
+                None => keep.push(ix),
+            }
+        }
+        // An editor open on a comment follows it; if that comment is gone,
+        // what is typed there becomes a new one.
+        if let Some(c) = &mut self.composer {
+            if let Some(EditTarget::Draft(ix)) = c.edit {
+                c.edit = keep.iter().position(|k| *k == ix).map(EditTarget::Draft);
+            }
+        }
+        let mut ix = 0;
+        self.drafts.retain(|_| {
+            ix += 1;
+            keep.contains(&(ix - 1))
+        });
+        if self.summary == summary {
+            self.summary.clear();
         }
     }
 
@@ -1196,6 +1448,7 @@ impl TourApp {
                 anchor: anchor.clone(),
                 turns: Vec::new(),
                 session: None,
+                cwd: None,
                 busy: false,
                 activity: None,
                 _task: None,
@@ -1262,9 +1515,15 @@ impl TourApp {
             }
         };
 
+        // A thread's own session lives where it was started.
+        let cwd = match (&session, &self.threads[ix].cwd) {
+            (Session::Resume(_), Some(cwd)) => cwd.clone(),
+            _ => self.cwd.clone(),
+        };
+        self.threads[ix].cwd = Some(cwd.clone());
         let request = Request {
             prompt,
-            cwd: self.cwd.clone(),
+            cwd,
             model: self.model.clone(),
             session,
             schema: None,
@@ -1337,6 +1596,7 @@ impl TourApp {
             return;
         }
         self.submit = Submit::Posting;
+        let (posted, posted_summary) = (self.drafts.clone(), self.summary.clone());
         let (pr_ref, sha) = (self.pr_ref.clone(), pr.head_ref_oid.clone());
         let post = cx
             .background_executor()
@@ -1346,8 +1606,7 @@ impl TourApp {
             this.update(cx, |this, cx| {
                 match result {
                     Ok(url) => {
-                        this.drafts.clear();
-                        this.summary.clear();
+                        this.clear_posted(&posted, &posted_summary);
                         this.submit = Submit::Posted(url);
                         // My comments are threads on the PR now.
                         this.refresh_discussion(cx);
@@ -2336,7 +2595,7 @@ impl TourApp {
                                 body: body.clone(),
                                 suggestion: None,
                             });
-                            this.submit = Submit::Idle;
+                            this.review_changed();
                             cx.notify();
                         }),
                     )
@@ -2364,7 +2623,7 @@ impl TourApp {
                                 body: body.clone(),
                                 suggestion: Some(accept_key.clone()),
                             });
-                            this.submit = Submit::Idle;
+                            this.review_changed();
                             cx.notify();
                         },
                     )))
@@ -2904,7 +3163,7 @@ impl TourApp {
         let mut section = div().flex().flex_col().gap_2().child(section_label("YOUR REVIEW"));
         if let Submit::Posted(url) = &self.submit {
             let url = url.clone();
-            return section.child(
+            section = section.child(
                 card(theme::green()).child(
                     div()
                         .id("posted")
@@ -2914,6 +3173,10 @@ impl TourApp {
                         .child("Review posted to GitHub. Open it →"),
                 ),
             );
+            // Something written while it was being posted is still pending.
+            if self.drafts.is_empty() && self.summary.is_empty() {
+                return section;
+            }
         }
         if self.drafts.is_empty() {
             section = section.child(div().text_color(theme::muted()).child(
@@ -2960,7 +3223,7 @@ impl TourApp {
                         ))
                         .child(button("remove-summary", "Remove").on_click(cx.listener(|this, _, _, cx| {
                             this.summary.clear();
-                            this.submit = Submit::Idle;
+                            this.review_changed();
                             cx.notify();
                         }))),
                 )
@@ -3095,6 +3358,14 @@ impl TourApp {
                             .when(pr.state != "OPEN" && !pr.state.is_empty(), |d| d.child(pill(pr.state.to_lowercase(), theme::violet()))),
                     ),
             );
+
+        page = page
+            .children(self.save_error.clone().map(|err| {
+                card(theme::red())
+                    .debug_selector(|| "save-error".into())
+                    .child(div().text_color(theme::red()).child(err))
+            }))
+            .children(self.render_earlier());
 
         match &self.phase {
             Phase::Building => {
@@ -4233,6 +4504,7 @@ new file mode 100644
                 anchor: Anchor::Line { path: "src/a.rs".into(), side: Side::New, line: 11 },
                 turns: vec![Turn { question: "why 3?".into(), answer: String::new() }],
                 session: None,
+                cwd: None,
                 busy: true,
                 activity: None,
                 _task: None,
@@ -4262,5 +4534,159 @@ new file mode 100644
             assert!(!app.threads[0].busy);
             assert_eq!(app.threads[0].session.as_deref(), Some("fork-1"));
         });
+    }
+
+    /// Close the window and open the same PR again, saving under `root`.
+    fn reopen<'a>(root: &std::path::Path, diff: &str, head: &str, cx: &'a mut TestAppContext) -> (Entity<TourApp>, &'a mut VisualTestContext) {
+        let (root, diff, head) = (root.to_path_buf(), diff.to_string(), head.to_string());
+        cx.update(crate::input::bind_keys);
+        let (app, cx) = cx.add_window_view(|window, cx| {
+            let args = Args {
+                pr: PrRef::parse("acme/api#7").unwrap(),
+                repo: Some(std::env::temp_dir()),
+                model: None,
+                refresh: true,
+                no_ai: true,
+            };
+            let mut app = TourApp::new(args, window, cx);
+            app.save_root = Some(root);
+            app.on_pr_loaded(Ok((Pr { head_ref_oid: head, ..pr() }, diff)), cx);
+            app
+        });
+        cx.update(|window, cx| window.focus(&app.focus_handle(cx)));
+        cx.run_until_parked();
+        (app, cx)
+    }
+
+    fn save_root(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("pr-tour-save-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    fn line(path: &str, side: Side, line: u32) -> Anchor {
+        Anchor::Line { path: path.into(), side, line }
+    }
+
+    fn draft(anchor: Anchor, body: &str) -> Draft {
+        Draft { anchor, body: body.into(), suggestion: None }
+    }
+
+    #[gpui::test]
+    fn a_review_in_progress_survives_closing_the_window(cx: &mut TestAppContext) {
+        let root = save_root("survives");
+        {
+            let (app, cx) = reopen(&root, DIFF, "aaa", cx);
+            app.update(cx, |app, cx| {
+                app.drafts.push(draft(line("src/a.rs", Side::New, 12), "Is this used?"));
+                app.drafts.push(draft(Anchor::Stop(1), "About this file"));
+                app.dismissed.insert("some|key".into());
+                app.threads.push(Thread {
+                    anchor: Anchor::Overview,
+                    turns: vec![
+                        Turn { question: "one?".into(), answer: "Yes.".into() },
+                        Turn { question: "two?".into(), answer: "Half an ans".into() },
+                    ],
+                    session: Some("fork-1".into()),
+                    cwd: Some(std::env::temp_dir()),
+                    busy: true,
+                    activity: None,
+                    _task: None,
+                });
+                cx.notify();
+            });
+            // Through the real controls, too.
+            click(cx, "verdict-changes");
+            click(cx, "add-summary");
+            cx.simulate_input("Nearly there");
+            cx.simulate_keystrokes("enter");
+            app.read_with(cx, |app, _| assert_eq!(app.save_error, None));
+        }
+        let (app, cx) = reopen(&root, DIFF, "aaa", cx);
+        app.read_with(cx, |app, _| {
+            assert_eq!(app.drafts.len(), 2);
+            assert!(app.drafts[0] == draft(line("src/a.rs", Side::New, 12), "Is this used?"));
+            assert!(app.drafts[1] == draft(Anchor::Stop(1), "About this file"));
+            assert_eq!(app.summary, "Nearly there");
+            assert_eq!(app.verdict, Verdict::RequestChanges);
+            assert!(app.dismissed.contains("some|key"));
+            assert!(matches!(app.submit, Submit::Idle), "nothing is confirmed or posted by reopening");
+            let thread = &app.threads[0];
+            assert!(!thread.busy);
+            assert_eq!(thread.turns[0].answer, "Yes.");
+            assert!(thread.turns[1].answer.starts_with("**Not answered:**"));
+            assert_eq!(thread.session.as_deref(), Some("fork-1"));
+            assert_eq!(thread.cwd, Some(std::env::temp_dir()));
+        });
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[gpui::test]
+    fn saved_comments_never_move_to_a_different_line(cx: &mut TestAppContext) {
+        let root = save_root("moved");
+        {
+            let (app, cx) = reopen(&root, DIFF, "aaa", cx);
+            app.update(cx, |app, cx| {
+                app.drafts.push(draft(line("src/a.rs", Side::New, 12), "Is this used?"));
+                cx.notify();
+            });
+            cx.run_until_parked();
+        }
+        // Same commit, other base: line 12 now says something else.
+        {
+            let (app, cx) = reopen(&root, &DIFF.replace("let c = 4;", "let d = 5;"), "aaa", cx);
+            app.read_with(cx, |app, _| {
+                assert!(app.drafts[0] == draft(Anchor::Overview, "`src/a.rs:12`: Is this used?"));
+                assert!(app.earlier.is_empty());
+            });
+        }
+        // A new commit starts its own review and shows the old comments.
+        let (app, cx) = reopen(&root, DIFF, "bbb", cx);
+        app.read_with(cx, |app, _| {
+            assert!(app.drafts.is_empty());
+            assert_eq!(app.earlier.len(), 1);
+        });
+        assert!(cx.debug_bounds("earlier-review").is_some());
+        app.update(cx, |app, cx| {
+            app.drafts.push(draft(Anchor::Overview, "new"));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let old = pending::load(&root, &PrRef::parse("acme/api#7").unwrap(), "aaa").unwrap().unwrap();
+        assert_eq!(old.comments.len(), 1, "the old review is untouched");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[gpui::test]
+    fn posting_only_clears_what_was_posted(cx: &mut TestAppContext) {
+        let (app, cx) = open(cx);
+        app.update(cx, |app, cx| {
+            app.drafts = vec![draft(Anchor::Overview, "sent"), draft(Anchor::Overview, "edited later")];
+            app.summary = "sum".into();
+            let posted = app.drafts.clone();
+            app.submit = Submit::Posting;
+            app.drafts[1].body = "edited".into();
+            app.drafts.push(draft(Anchor::Overview, "sent")); // same words, written afterwards
+            app.review_changed();
+            assert!(matches!(app.submit, Submit::Posting), "cannot be submitted a second time");
+            app.composer = Some(Composer {
+                anchor: Anchor::Overview,
+                mode: Mode::Comment,
+                thread: None,
+                edit: Some(EditTarget::Draft(1)),
+                reply: None,
+                about: None,
+            });
+            app.clear_posted(&posted, "sum");
+            let left: Vec<&str> = app.drafts.iter().map(|d| d.body.as_str()).collect();
+            assert_eq!(left, ["edited", "sent"]);
+            assert!(app.summary.is_empty());
+            assert!(app.editing(&EditTarget::Draft(0)), "the open editor follows its comment");
+            app.composer = None;
+            app.submit = Submit::Posted("https://x".into());
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("submit").is_some(), "what is left can still be submitted");
     }
 }

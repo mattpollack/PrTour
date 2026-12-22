@@ -190,6 +190,11 @@ moved and snoozed) lives in `~/.local/state/pr-tour/board.json`.
   review. On the overview page you choose what it says overall (Comment,
   Approve or Request changes) and confirm before anything is posted. An
   approval can go out with no comments; the other two need at least one.
+- **Nothing is lost when you close the window.** Pending comments, the summary
+  and verdict, dismissed suggestions and question threads are saved as you go
+  (in `~/.local/state/pr-tour/reviews/`) and are back when you reopen the PR.
+  If a line has changed since, its comment moves to the overview with the
+  location it had. A question Claude was still answering is marked unanswered.
 - **The current file stays in view.** Once a hunk's own header scrolls off the
   top, a bar pinned to the top of the diff names the file (and hunk) you are
   reading, until that hunk ends.
@@ -334,6 +339,7 @@ cargo test
 | `src/stack.rs` | stacked PRs: discovery from branch names, prompt context |
 | `src/stackcheck.rs` | requirements checked across a whole stack |
 | `src/discussion.rs` | the PR's review threads and conversation; replying and resolving |
+| `src/pending.rs` | the review in progress, saved to disk |
 | `src/explain.rs`, `src/diagram.rs` | the product explainer and its diagrams |
 | `src/notify.rs` | macOS notifications |
 | `src/board.rs` | the kanban board |
@@ -361,6 +367,6 @@ cargo test
   the next one, the stack is simply one shorter.
 - Highlighting parses each hunk on its own, so a hunk that starts inside a
   multi-line string or comment can be coloured wrongly until the next token.
-- Drafts and question threads live in memory; closing the window discards
-  them (going back to the board does not). The tour itself is cached.
+- Text still being typed in an editor is not saved until you press `enter`.
 - Pending comments are not carried over to the regenerated tour after a push.
+  The new tour's overview lists them, to copy by hand.

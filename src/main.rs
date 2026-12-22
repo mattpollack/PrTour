@@ -16,6 +16,7 @@ mod input;
 mod md;
 mod media;
 mod notify;
+mod pending;
 mod shell;
 mod stack;
 mod stackcheck;
