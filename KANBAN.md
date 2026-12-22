@@ -36,7 +36,7 @@ the block is lifted.
     It mentions quick-setup.sh, which is not here; Limits says review threads are not shown, but they are.
 - [ ] **T-006** Add CI, CLAUDE.md and license metadata to pr-tour
     CI builds and tests on macOS. Cargo.toml should state the license in LICENSE (GPL v3).
-    CI may be dropped if the tool is mainly for personal use; goal not yet confirmed.
+    CI is in scope: pr-tour is meant as a standalone tool for others (confirmed 2026-12-22).
 - [ ] **T-007** Page GitHub fetches for busy review queues and PRs
     Today: at most 50 PRs per board query and 100 review threads per PR.
 - [ ] **T-008** Split up pr-tour's src/app.rs and share the Claude-run loop
