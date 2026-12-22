@@ -22,21 +22,21 @@ the block is lifted.
 
 ## Backlog
 
-- [ ] **T-001** Get a clean pr-tour build and test run
-    Run cargo build --release and cargo test (toolchain is in ~/.cargo/bin, not on PATH). Record failures as cards.
-    Then propose Build, Test and Run buttons.
 - [ ] **T-002** Close write and exec gaps in pr-tour's read-only gate
     src/gate.rs appears (from reading, not yet tested) to allow: gh api with -ftitle=x, rg --pre <cmd>, git grep -O<cmd>, git diff "--output=x".
     Done when each is denied and covered by a test, and ordinary read commands still pass.
-- [ ] **T-003** Save pending PR comments and question threads to disk
-    Closing the window currently discards them.
-- [ ] **T-004** Carry pending comments over to the new tour after a push
-    Builds on T-003. Comments whose line is gone must stay visible, not vanish.
 - [ ] **T-005** Fix the pr-tour README for a standalone repo
     It mentions quick-setup.sh, which is not here; Limits says review threads are not shown, but they are.
 - [ ] **T-006** Add CI, CLAUDE.md and license metadata to pr-tour
     CI builds and tests on macOS. Cargo.toml should state the license in LICENSE (GPL v3).
     CI is in scope: pr-tour is meant as a standalone tool for others (confirmed 2026-12-22).
+- [ ] **T-011** Make pr-tour easy to install
+    Today the only route is building from source with Rust. Versioned releases with a ready-built Mac app or binary, possibly Homebrew.
+    Clear message when gh or claude is missing or signed out. Publishing a release needs the person's go-ahead.
+- [ ] **T-003** Save pending PR comments and question threads to disk
+    Closing the window currently discards them.
+- [ ] **T-004** Carry pending comments over to the new tour after a push
+    Builds on T-003. Comments whose line is gone must stay visible, not vanish.
 - [ ] **T-007** Page GitHub fetches for busy review queues and PRs
     Today: at most 50 PRs per board query and 100 review threads per PR.
 - [ ] **T-008** Split up pr-tour's src/app.rs and share the Claude-run loop
@@ -46,6 +46,10 @@ the block is lifted.
     Notifications go through osascript today, so this likely needs another way to send them.
 
 ## In Progress
+
+- [ ] **T-001** Get a clean pr-tour build and test run
+    Run cargo build --release and cargo test (toolchain is in ~/.cargo/bin, not on PATH). Record failures as cards.
+    Then propose Build, Test and Run buttons.
 
 ## Review
 
