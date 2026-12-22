@@ -22,10 +22,6 @@ the block is lifted.
 
 ## Backlog
 
-- [ ] **T-004** Carry pending comments over to the new tour after a push
-    Builds on T-003. Comments whose line is gone must stay visible, not vanish.
-    Since T-003 the new tour's overview lists earlier unposted comments read-only. Add buttons there to move them into this review or discard them.
-    Match by the saved line text. The old tour may still be open: moving must take the comments out of it, so they cannot be posted twice.
 - [ ] **T-007** Page GitHub fetches for busy review queues and PRs
     Today: at most 50 PRs per board query and 100 review threads per PR.
     From reading the queries: comments, reviews and threads take the first 100, and each thread its first 50 comments, so on a long PR
@@ -39,11 +35,6 @@ the block is lifted.
     Notifications go through osascript today, so this likely needs another way to send them.
 
 ## In Progress
-
-- [~] **T-011** Make pr-tour easy to install
-    Waiting for the person's answer: Homebrew, a signed Mac app, or source only. Publishing a release needs their go-ahead.
-    Done: --version, clear messages for a rejected gh or Claude login, gh and claude found when started from Finder,
-    README install command tried, and a workflow that turns a pushed version tag into a draft release (not run yet).
 
 ## Review
 
@@ -59,3 +50,10 @@ the block is lifted.
     First CI run on GitHub was green (6 minutes).
 - [x] **T-003** Save pending PR comments and question threads to disk
     One file per PR and commit in src/pending.rs, restored on reopening. Also fixed: comments written while a review was posting were erased.
+- [x] **T-011** Make pr-tour easy to install
+    Decision (2026-12-22): source only for now, no release, no Homebrew. The README's cargo install command was tried and works.
+    Added --version, clearer login errors, and lookup of gh and claude in their usual folders.
+    .github/workflows/release.yml drafts a release when a version tag is pushed; it has never run.
+- [x] **T-004** Carry pending comments over to the new tour after a push
+    Move and Discard buttons on the new tour's overview; a moved comment leaves the old tour, so it cannot be posted twice.
+    Also fixed: a tour opened from a link and again from the board were two copies that overwrote each other's saved review.
