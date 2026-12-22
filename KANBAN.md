@@ -22,9 +22,6 @@ the block is lifted.
 
 ## Backlog
 
-- [ ] **T-002** Close write and exec gaps in pr-tour's read-only gate
-    src/gate.rs appears (from reading, not yet tested) to allow: gh api with -ftitle=x, rg --pre <cmd>, git grep -O<cmd>, git diff "--output=x".
-    Done when each is denied and covered by a test, and ordinary read commands still pass.
 - [ ] **T-011** Make pr-tour easy to install
     Today the only route is building from source with Rust. Versioned releases with a ready-built Mac app or binary, possibly Homebrew.
     Clear message when gh or claude is missing or signed out. Publishing a release needs the person's go-ahead.
@@ -50,6 +47,11 @@ the block is lifted.
     CI is in scope: pr-tour is meant as a standalone tool for others (confirmed 2026-12-22).
     Written: CLAUDE.md and .github/workflows/ci.yml. Left: license field in Cargo.toml (after T-001's run ends),
     and a first CI run on GitHub, which needs a push.
+- [ ] **T-002** Close write and exec gaps in pr-tour's read-only gate
+    src/gate.rs appears (from reading, not yet tested) to allow: gh api with -ftitle=x, rg --pre <cmd>, git grep -O<cmd>, git diff "--output=x".
+    Done when each is denied and covered by a test, and ordinary read commands still pass.
+    New gate and tests written and passing in a scratch crate ($TMPDIR/prtour-gate/new-gate.rs).
+    Left: copy it to src/gate.rs once T-001's run ends, run the full suite, commit, then push (approved as cards finish).
 
 ## Review
 
