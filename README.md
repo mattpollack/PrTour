@@ -31,7 +31,8 @@ cd PrTour
 cargo install --path . --locked   # puts pr-tour in ~/.cargo/bin
 ```
 
-Both `gh` and `claude` must be on `PATH` when pr-tour runs.
+pr-tour looks for `gh` and `claude` on your `PATH`, then in Homebrew's folders,
+`~/.local/bin` and `~/.claude/local`.
 
 ## The review board
 
@@ -308,6 +309,7 @@ read files as of the PR. Without a checkout it works from the diff alone.
 --media           Download and list the PR description's screenshots and videos
 --stack-check     Check requirements across the PR's whole stack; print the report
 --ask <question>  Ask one question against the cached tour session (no window)
+--version         Show the version
 ```
 
 Tours are cached per head commit in `~/.cache/pr-tour/`, so reopening a PR is
@@ -323,6 +325,10 @@ retargeted), the tour is rebuilt on open.
 cargo build --release   # target/release/pr-tour
 cargo test
 ```
+
+To prepare a release, set the version in `Cargo.toml`, commit, and push a tag
+with the same number (`v0.2.0`). GitHub Actions builds it and creates a draft
+release, which stays private until someone publishes it.
 
 ## Layout
 

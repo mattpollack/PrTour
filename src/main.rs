@@ -61,6 +61,7 @@ OPTIONS:
                       the report as JSON (no window)
     --ask <question>  Ask a question against the cached tour session and
                       print the answer (no window)
+    -V, --version     Show the version
     -h, --help        Show this help
 
 Run it from a checkout of the PR's repository so the tour can read the code
@@ -364,12 +365,34 @@ fn ask(args: app::Args, question: &str) -> anyhow::Result<()> {
     })
 }
 
+/// `PATH` plus the usual homes of `gh` and `claude`. Started from Finder, an
+/// app only gets the system directories. Added at the end, so whatever the
+/// user's own `PATH` finds first still wins.
+fn search_path() -> std::ffi::OsString {
+    let current = std::env::var_os("PATH").unwrap_or_default();
+    let mut dirs: Vec<PathBuf> = std::env::split_paths(&current).collect();
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let usual = ["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from).into_iter();
+    for dir in usual.chain(home.into_iter().flat_map(|h| [h.join(".local/bin"), h.join(".claude/local")])) {
+        if !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+    }
+    std::env::join_paths(dirs).unwrap_or(current)
+}
+
 fn main() {
     // Claude Code calls us back as its PreToolUse hook; see gate.rs.
     if std::env::args().nth(1).as_deref() == Some("hook-gate") {
         gate::run_hook();
         return;
     }
+    if std::env::args().skip(1).any(|a| a == "--version" || a == "-V") {
+        println!("pr-tour {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
+    // SAFETY: nothing else is running yet, so no other thread reads the environment.
+    unsafe { std::env::set_var("PATH", search_path()) };
     let cli = match parse_args() {
         Ok(cli) => cli,
         Err(message) => {

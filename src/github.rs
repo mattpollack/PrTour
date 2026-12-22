@@ -87,15 +87,23 @@ pub(crate) fn gh(args: &[&str], stdin: Option<&str>) -> Result<String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .context("could not run `gh` (is the GitHub CLI installed?)")?;
+        .context("could not run `gh` (is the GitHub CLI installed? See https://cli.github.com)")?;
     if let Some(input) = stdin {
         child.stdin.take().unwrap().write_all(input.as_bytes())?;
     }
     let out = child.wait_with_output()?;
     if !out.status.success() {
-        bail!("gh {}: {}", args.first().unwrap_or(&""), String::from_utf8_lossy(&out.stderr).trim());
+        bail!("gh {}: {}", args.first().unwrap_or(&""), explain(String::from_utf8_lossy(&out.stderr).trim()));
     }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// `gh`'s own error, plus what to do when it only says the login is bad.
+fn explain(err: &str) -> String {
+    if err.contains("HTTP 401") && !err.contains("gh auth login") {
+        return format!("{err}\nGitHub did not accept your login. Run `gh auth login` in a terminal, then try again.");
+    }
+    err.to_string()
 }
 
 /// The login `gh` is signed in as, asked once per run.
@@ -327,6 +335,12 @@ mod tests {
         assert_eq!(PrRef::parse("acme/api#42").unwrap(), want);
         assert!(PrRef::parse("https://github.com/acme/api/issues/42").is_err());
         assert!(PrRef::parse("nonsense").is_err());
+    }
+
+    #[test]
+    fn a_rejected_login_says_what_to_do() {
+        assert!(explain("gh: Bad credentials (HTTP 401)").contains("Run `gh auth login`"));
+        assert_eq!(explain("gh: Not Found (HTTP 404)"), "gh: Not Found (HTTP 404)");
     }
 
     #[test]

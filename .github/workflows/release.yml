@@ -1,0 +1,40 @@
+# Pushing a tag such as v0.2.0 builds pr-tour and prepares a *draft* release.
+# Nobody sees it until a person publishes it on GitHub.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build and draft the release
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - name: Test
+        run: cargo test --locked
+      - name: Build
+        run: cargo build --release --locked
+      - name: Check that the tag matches the version
+        run: test "$(./target/release/pr-tour --version)" = "pr-tour ${TAG#v}"
+      - name: Package
+        run: |
+          name="pr-tour-$TAG-macos-$(uname -m)"
+          mkdir "$name"
+          cp target/release/pr-tour README.md LICENSE "$name/"
+          tar -czf "$name.tar.gz" "$name"
+          shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256"
+      - name: Draft the release
+        run: gh release create "$TAG" --draft --verify-tag --generate-notes --title "pr-tour ${TAG#v}" pr-tour-*.tar.gz pr-tour-*.sha256

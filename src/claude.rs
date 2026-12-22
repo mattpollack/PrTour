@@ -76,6 +76,16 @@ fn short(s: &str, max: usize) -> String {
     }
 }
 
+/// Claude Code's own error. Signed out, it says to run `/login`, which only
+/// makes sense inside Claude Code.
+fn explain(err: &str) -> String {
+    let err = short(err, 400);
+    if err.contains("/login") {
+        return format!("{err} (Run `claude` in a terminal and sign in, then try again.)");
+    }
+    err
+}
+
 /// Turn a tool call into one line of progress, e.g. `Linear · get issue  ENG-123`.
 pub fn describe_tool(name: &str, input: &Value) -> Option<String> {
     if name == "StructuredOutput" {
@@ -136,7 +146,7 @@ async fn run_inner(req: Request, tx: &Sender<Event>) -> anyhow::Result<()> {
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
-        .map_err(|e| anyhow::anyhow!("could not start `claude` (is Claude Code on PATH?): {e}"))?;
+        .map_err(|e| anyhow::anyhow!("could not start `claude` (is Claude Code installed? See https://claude.com/claude-code): {e}"))?;
 
     let mut stdin = child.stdin.take().unwrap();
     stdin.write_all(req.prompt.as_bytes()).await?;
@@ -176,7 +186,7 @@ async fn run_inner(req: Request, tx: &Sender<Event>) -> anyhow::Result<()> {
                 finished = true;
                 let text = event["result"].as_str().unwrap_or("").to_string();
                 if event["is_error"].as_bool().unwrap_or(false) {
-                    let _ = tx.send(Event::Failed(short(&text, 400))).await;
+                    let _ = tx.send(Event::Failed(explain(&text))).await;
                 } else {
                     let structured = event.get("structured_output").filter(|v| !v.is_null());
                     let _ = tx
@@ -210,6 +220,12 @@ async fn run_inner(req: Request, tx: &Sender<Event>) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_login_says_what_to_do() {
+        assert!(explain("Not logged in · Please run /login").contains("Run `claude` in a terminal"));
+        assert_eq!(explain("Overloaded"), "Overloaded");
+    }
 
     #[test]
     fn describes_tools_for_the_activity_feed() {
