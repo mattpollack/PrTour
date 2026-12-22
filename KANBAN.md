@@ -22,13 +22,6 @@ the block is lifted.
 
 ## Backlog
 
-- [ ] **T-011** Make pr-tour easy to install
-    Today the only route is building from source with Rust. Versioned releases with a ready-built Mac app or binary, possibly Homebrew.
-    Clear message when gh or claude is missing or signed out. Publishing a release needs the person's go-ahead.
-    Checked: a missing gh is reported clearly. An invalid login shows only "Bad credentials (HTTP 401)"; it should say to run gh auth login.
-    There is no --version option; add one before the first release.
-    A Mac app opened from Finder gets a short PATH without /opt/homebrew/bin, so it would not find gh or claude; look in the usual places too.
-    The release binary is 21 MB and links only system libraries, so it can be shipped as a single file. Signing and notarising are still open.
 - [ ] **T-004** Carry pending comments over to the new tour after a push
     Builds on T-003. Comments whose line is gone must stay visible, not vanish.
     Since T-003 the new tour's overview lists earlier unposted comments read-only. Add buttons there to move them into this review or discard them.
@@ -47,6 +40,10 @@ the block is lifted.
 
 ## In Progress
 
+- [~] **T-011** Make pr-tour easy to install
+    Waiting for the person's answer: Homebrew, a signed Mac app, or source only. Publishing a release needs their go-ahead.
+    Done: --version, clear messages for a rejected gh or Claude login, gh and claude found when started from Finder,
+    README install command tried, and a workflow that turns a pushed version tag into a draft release (not run yet).
 
 ## Review
 
