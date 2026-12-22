@@ -13,6 +13,26 @@ then lays the change out as an ordered set of **stops**: the idea first, then
 the core logic, then callers, tests and config. You walk the stops, ask
 questions on any line, and collect review comments to post in one go.
 
+## Install
+
+pr-tour runs on macOS and is built from source. You need:
+
+- **Rust**, from [rustup.rs](https://rustup.rs) or Homebrew's `rustup`
+  (keg-only: add `$(brew --prefix rustup)/bin` to `PATH`).
+- **Xcode command line tools** (`xcode-select --install`). Full Xcode is not
+  required.
+- **[GitHub CLI](https://cli.github.com)**, signed in: `gh auth login`.
+- **[Claude Code](https://claude.com/claude-code)**, signed in: run `claude`
+  once.
+
+```sh
+git clone https://github.com/mattpollack/PrTour
+cd PrTour
+cargo install --path . --locked   # puts pr-tour in ~/.cargo/bin
+```
+
+Both `gh` and `claude` must be on `PATH` when pr-tour runs.
+
 ## The review board
 
 Run `pr-tour` with no arguments for a kanban board of your review queue. It
@@ -252,7 +272,8 @@ MCP server you have connected.
   `gh pr view` style commands) and denies everything else, and
   `--permission-prompts none` denies anything the gate does not cover. A tour
   cannot post to Slack, edit a ticket or touch your working tree. The only
-  write pr-tour ever makes is the review you submit yourself.
+  writes to GitHub are the ones you make in the app yourself: submitting a
+  review, replying to a thread, and resolving or unresolving one.
 
 Claude also reads the code around the diff when it has a checkout of the
 repository. From the board, tell pr-tour where your checkouts are in
@@ -291,19 +312,12 @@ reused if the PR's diff is still the one it was built from: when the base
 moves under the same commit (a lower PR in the stack merges, the PR is
 retargeted), the tour is rebuilt on open.
 
-## Build
-
-`quick-setup.sh` builds this and links it to `~/.local/bin/pr-tour`. By hand:
+## Development
 
 ```sh
-export PATH="$(brew --prefix rustup)/bin:$PATH"   # Homebrew's rustup is keg-only
-cargo build --release
+cargo build --release   # target/release/pr-tour
 cargo test
 ```
-
-Needs `claude` (Claude Code) and `gh` on `PATH`. gpui is built with
-`runtime_shaders`, so the Xcode command line tools are enough; full Xcode is
-not required.
 
 ## Layout
 
@@ -319,15 +333,22 @@ not required.
 | `src/triage.rs` | review queue: GitHub query, column rules, automatic moves, local state |
 | `src/stack.rs` | stacked PRs: discovery from branch names, prompt context |
 | `src/stackcheck.rs` | requirements checked across a whole stack |
+| `src/discussion.rs` | the PR's review threads and conversation; replying and resolving |
+| `src/explain.rs`, `src/diagram.rs` | the product explainer and its diagrams |
 | `src/notify.rs` | macOS notifications |
 | `src/board.rs` | the kanban board |
 | `src/shell.rs` | the window: switches between board and tour, the build queue, zoom |
 | `src/app.rs` | the tour: stops, diff, inline threads, suggestions, review |
 | `src/input.rs`, `src/md.rs` | multi-line text editor and markdown rendering |
+| `src/theme.rs` | the Kanagawa palette |
+
+## License
+
+[GPL v3](LICENSE).
 
 ## Limits
 
-- Existing review threads on the PR are not shown.
+- macOS only: notifications, video stills and diagrams use system tools.
 - Media comes from the PR description, not from PR comments. Videos do not
   play inside the app. Image files changed in the diff are not previewed.
 - The board treats a team review request as a request to you, and reads at

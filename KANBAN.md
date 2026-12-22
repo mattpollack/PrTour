@@ -25,8 +25,6 @@ the block is lifted.
 - [ ] **T-002** Close write and exec gaps in pr-tour's read-only gate
     src/gate.rs appears (from reading, not yet tested) to allow: gh api with -ftitle=x, rg --pre <cmd>, git grep -O<cmd>, git diff "--output=x".
     Done when each is denied and covered by a test, and ordinary read commands still pass.
-- [ ] **T-005** Fix the pr-tour README for a standalone repo
-    It mentions quick-setup.sh, which is not here; Limits says review threads are not shown, but they are.
 - [ ] **T-006** Add CI, CLAUDE.md and license metadata to pr-tour
     CI builds and tests on macOS. Cargo.toml should state the license in LICENSE (GPL v3).
     CI is in scope: pr-tour is meant as a standalone tool for others (confirmed 2026-12-22).
@@ -54,3 +52,6 @@ the block is lifted.
 ## Review
 
 ## Done
+
+- [x] **T-005** Fix the pr-tour README for a standalone repo
+    Added install steps and license, removed quick-setup.sh and the stale limit, corrected what pr-tour writes to GitHub, completed the file table.
