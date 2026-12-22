@@ -33,6 +33,10 @@ the block is lifted.
     Builds on T-003. Comments whose line is gone must stay visible, not vanish.
 - [ ] **T-007** Page GitHub fetches for busy review queues and PRs
     Today: at most 50 PRs per board query and 100 review threads per PR.
+    From reading the queries: comments, reviews and threads take the first 100, and each thread its first 50 comments, so on a long PR
+    the newest are the ones lost. Board cards count open threads among the first 50 only. Nothing tells the user when a list is cut short.
+    Plan: follow pageInfo cursors with a sane ceiling; say so on screen if the ceiling is hit. A failed later page must not look like a full list.
+    Not seen on the board = treated as gone? Check what automatic moves and notifications do when a PR drops out of a cut-off list.
 - [ ] **T-008** Split up pr-tour's src/app.rs and share the Claude-run loop
     app.rs is 4,266 lines; main.rs repeats the same event loop in several commands. No behaviour change.
 - [ ] **T-009** Preview image files changed in a PR diff
